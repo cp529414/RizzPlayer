@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Build our media compatibility FFmpeg framework from an immutable upstream revision.
+
+No third-party build scripts, Swift wrappers, Homebrew libraries or CLI programs
+are used. Generated artifacts and upstream checkout stay out of source control.
+"""
+import argparse
+import hashlib
+import os
+import sys
+import venv
+import pathlib
+import plistlib
+import re
+import shutil
+import subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WORK = ROOT / '.build' / 'upstream'
+SOURCE = WORK / 'source'
+REVISION = '1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7'  # upstream n8.1.3
+DAV1D_REVISION = '54706fc6bc0cdecab7e9593974a4039cc038fca7'
+DAV1D = WORK / 'dav1d'
+PATCHED_SOURCE = WORK / 'patched-source'
+TOOLS = ROOT / '.build/tools'
+SLICES = [
+    ('macos-arm64', 'macosx', 'arm64', 'arm64-apple-macos15.0', 'MacOSX'),
+    ('macos-x86_64', 'macosx', 'x86_64', 'x86_64-apple-macos15.0', 'MacOSX'),
+    ('ios', 'iphoneos', 'arm64', 'arm64-apple-ios17.0', 'iPhoneOS'),
+    ('ios-simulator', 'iphonesimulator', 'arm64', 'arm64-apple-ios17.0-simulator', 'iPhoneSimulator'),
+    ('ios-simulator-x86_64', 'iphonesimulator', 'x86_64', 'x86_64-apple-ios17.0-simulator', 'iPhoneSimulator'),
+    ('visionos', 'xros', 'arm64', 'arm64-apple-xros2.0', 'XROS'),
+    ('visionos-simulator', 'xrsimulator', 'arm64', 'arm64-apple-xros2.0-simulator', 'XRSimulator'),
+    ('visionos-simulator-x86_64', 'xrsimulator', 'x86_64', 'x86_64-apple-xros2.0-simulator', 'XRSimulator'),
+]
+
+def run(args, cwd=None, log=None):
+    subprocess.run([str(x) for x in args], cwd=cwd, check=True, stdout=log, stderr=subprocess.STDOUT if log else None)
+
+def tool(*args):
+    return subprocess.check_output(['xcrun', *args], text=True).strip()
+
+def fetch():
+    if not (SOURCE / '.git').exists():
+        SOURCE.mkdir(parents=True, exist_ok=True)
+        run(['git', 'init', SOURCE])
+        run(['git', '-C', SOURCE, 'remote', 'add', 'origin', 'https://github.com/FFmpeg/FFmpeg.git'])
+    head = subprocess.run(['git', '-C', SOURCE, 'rev-parse', 'HEAD'], capture_output=True, text=True)
+    if head.stdout.strip() != REVISION:
+        run(['git', '-C', SOURCE, 'fetch', '--depth', '1', 'origin', REVISION])
+        run(['git', '-C', SOURCE, 'checkout', '--detach', REVISION])
+    if subprocess.check_output(['git', '-C', SOURCE, 'status', '--porcelain'], text=True).strip():
+        raise RuntimeError('Upstream source has modifications; refusing an unrecorded build.')
+
+def prepare_sources():
+    if not (TOOLS / 'bin/meson').exists():
+        venv.create(TOOLS, with_pip=True)
+        run([TOOLS / 'bin/python3', '-m', 'pip', 'install', 'meson==1.9.2', 'ninja==1.13.0', 'pkgconf==2.5.1.post2'])
+    os.environ['PATH'] = str(TOOLS / 'bin') + os.pathsep + os.environ['PATH']
+    if not (DAV1D / '.git').exists():
+        DAV1D.mkdir(parents=True, exist_ok=True)
+        run(['git', 'init', DAV1D])
+        run(['git', '-C', DAV1D, 'remote', 'add', 'origin', 'https://code.videolan.org/videolan/dav1d.git'])
+        run(['git', '-C', DAV1D, 'fetch', '--depth', '1', 'origin', DAV1D_REVISION])
+        run(['git', '-C', DAV1D, 'checkout', '--detach', DAV1D_REVISION])
+    if subprocess.check_output(['git', '-C', DAV1D, 'rev-parse', 'HEAD'], text=True).strip() != DAV1D_REVISION or subprocess.check_output(['git', '-C', DAV1D, 'status', '--porcelain'], text=True).strip():
+        raise RuntimeError('dav1d source does not match the pinned clean revision')
+    if PATCHED_SOURCE.exists(): shutil.rmtree(PATCHED_SOURCE)
+    shutil.copytree(SOURCE, PATCHED_SOURCE, ignore=shutil.ignore_patterns('.git'))
+    # FFmpeg 8.1.3 requests an OpenGL ES buffer attribute for all iPhone-family
+    # targets, but visionOS has no OpenGL. Keep the upstream checkout pristine;
+    # record this SDK compatibility patch in the generated build provenance.
+    original = (SOURCE / 'libavcodec/videotoolbox.c').read_text()
+    needle = '#if TARGET_OS_IPHONE\n    CFDictionarySetValue(buffer_attributes, kCVPixelBufferOpenGLESCompatibilityKey'
+    assert original.count(needle) == 1
+    patched = original.replace(needle, '#if TARGET_OS_VISION\n    /* visionOS consumers use Metal, with no OpenGL buffer attribute. */\n#elif TARGET_OS_IPHONE\n    CFDictionarySetValue(buffer_attributes, kCVPixelBufferOpenGLESCompatibilityKey')
+    (PATCHED_SOURCE / 'libavcodec/videotoolbox.c').write_text(patched)
+
+def build_dav1d(spec, clang, sysroot, prefix, jobs):
+    name, sdk, arch, target, platform = spec
+    folder = WORK / (name + '-dav1d')
+    cross = WORK / (name + '-dav1d.ini')
+    text = (f"[binaries]\nc = '{clang}'\nar = '{tool('--find', 'ar')}'\nstrip = '{tool('--find', 'strip')}'\n"
+            f"[host_machine]\nsystem = 'darwin'\ncpu_family = '{'aarch64' if arch == 'arm64' else 'x86_64'}'\ncpu = '{arch}'\nendian = 'little'\n"
+            f"[built-in options]\nc_args = ['-target', '{target}', '-isysroot', '{sysroot}']\nc_link_args = ['-target', '{target}', '-isysroot', '{sysroot}']\n")
+    cross.write_text(text)
+    stamp = WORK / (name + '-dav1d.stamp')
+    fingerprint = hashlib.sha256((DAV1D_REVISION + text).encode()).hexdigest()
+    if stamp.exists() and stamp.read_text() == fingerprint and (prefix / 'lib/libdav1d.a').exists():
+        return
+    if folder.exists(): shutil.rmtree(folder)
+    print('Building dav1d ' + name, flush=True)
+    with (WORK / (name + '-dav1d.log')).open('w') as log:
+        run([TOOLS / 'bin/meson', 'setup', folder, DAV1D, '--cross-file', cross,
+             '--prefix', prefix, '--libdir', 'lib', '--buildtype', 'release', '--default-library', 'static',
+             '-Denable_tools=false', '-Denable_tests=false', '-Denable_asm=' + ('true' if arch == 'arm64' else 'false')], log=log)
+        run([TOOLS / 'bin/meson', 'compile', '-C', folder, '-j', jobs], log=log)
+        run([TOOLS / 'bin/meson', 'install', '-C', folder], log=log)
+    stamp.write_text(fingerprint)
+
+def build(spec, jobs):
+    name, sdk, arch, target, platform = spec
+    folder = WORK / name
+    prefix = folder / 'installed'
+    framework = folder / 'RizzFFmpegCore.framework'
+    stamp = folder / 'revision'
+    folder.mkdir(parents=True, exist_ok=True)
+    sysroot = tool('--sdk', sdk, '--show-sdk-path')
+    clang = tool('--sdk', sdk, '--find', 'clang')
+    flags = f'-target {target} -isysroot {sysroot}'
+    build_dav1d(spec, clang, sysroot, prefix, jobs)
+    # Use the wheel's native executable: its Python entry point returns without
+    # running pkgconf when PKG_CONFIG_LIBDIR is already set (2.5.1.post2).
+    pkg_config = subprocess.check_output([TOOLS / 'bin/python3', '-c',
+        'import pkgconf; print(pkgconf.get_executable())'], text=True).strip()
+    options = [PATCHED_SOURCE / 'configure', f'--prefix={prefix}', '--target-os=darwin',
+        '--enable-cross-compile', f'--arch={arch}', f'--cc={clang}',
+        f'--sysroot={sysroot}',
+        '--disable-autodetect', '--disable-everything', '--disable-programs',
+        '--disable-doc', '--disable-network', '--disable-debug', '--disable-shared',
+        '--enable-static', '--enable-pic', '--enable-avformat', '--disable-avfilter',
+        '--disable-avdevice', '--enable-swscale', '--enable-avcodec', '--enable-avutil',
+        '--enable-swresample', '--enable-decoder=ac3,eac3,dca,truehd,mp2,mp3,aac,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_f32le,pcm_s16be,pcm_s24be,pcm_s32le,pcm_u8,pcm_bluray,pcm_dvd',
+        '--enable-decoder=av1,libdav1d,vp8,vp9,mpeg1video,mpeg2video,mpeg4,msmpeg4v3,prores,h264,hevc',
+        '--enable-encoder=flac,h264_videotoolbox,hevc_videotoolbox',
+        '--enable-demuxer=matroska,mov,avi,mpegps,mpegts,mpegvideo', '--enable-muxer=mp4',
+        '--enable-parser=av1,vp8,vp9,mpegvideo,mpeg4video,h264,hevc,aac,ac3,dca,mlp,mpegaudio,opus,vorbis',
+        '--enable-bsf=extract_extradata,aac_adtstoasc,av1_frame_merge,vp9_superframe_split',
+        '--enable-protocol=file', '--enable-libdav1d', '--enable-videotoolbox',
+        '--enable-hwaccel=av1_videotoolbox,vp9_videotoolbox,mpeg2_videotoolbox,mpeg4_videotoolbox,h264_videotoolbox,hevc_videotoolbox',
+        '--extra-cflags=' + flags + f' -I{prefix / "include"}',
+        '--extra-ldflags=' + flags + f' -L{prefix / "lib"}',
+        '--pkg-config=' + pkg_config, '--pkg-config-flags=--static', '--disable-x86asm']
+    os.environ['PKG_CONFIG_LIBDIR'] = str(prefix / 'lib/pkgconfig')
+    fingerprint = hashlib.sha256((REVISION + DAV1D_REVISION + (PATCHED_SOURCE / 'libavcodec/videotoolbox.c').read_text() + repr(options) + subprocess.check_output([clang, '--version'], text=True)).encode()).hexdigest()
+    if not stamp.exists() or stamp.read_text() != fingerprint:
+        print(f'Building {name}; log: {folder / "build.log"}', flush=True)
+        with (folder / 'build.log').open('w') as log:
+            if (folder / 'src').is_symlink(): (folder / 'src').unlink()
+            run(options, cwd=folder, log=log)
+            run(['make', f'-j{jobs}'], cwd=folder, log=log)
+            run(['make', 'install'], cwd=folder, log=log)
+        stamp.write_text(fingerprint)
+    if framework.exists():
+        shutil.rmtree(framework)
+    headers = framework / 'Headers'
+    shutil.copytree(prefix / 'include', headers)
+    # Framework-qualified cross-library includes are needed by Clang modules.
+    for header in headers.rglob('*.h'):
+        text = header.read_text()
+        text = re.sub(r'#include "((?:libavcodec|libavutil|libswresample|libavformat|libswscale)/[^"\n]+)"',
+                      r'#include <RizzFFmpegCore/\1>', text)
+        header.write_text(text)
+    (headers / 'RizzFFmpegCore.h').write_text(
+        '#include "libavcodec/avcodec.h"\n#include "libavutil/audio_fifo.h"\n'
+        '#include "libavutil/opt.h"\n#include "libswresample/swresample.h"\n'
+        '#include "libavformat/avformat.h"\n#include "libswscale/swscale.h"\n'
+        '#include "libavutil/hwcontext.h"\n#include "libavutil/pixdesc.h"\n')
+    modules = framework / 'Modules'
+    modules.mkdir()
+    declarations = ''.join(f' textual header "{h.relative_to(headers)}"\n'
+                           for h in sorted(headers.rglob('*.h')) if h.name != 'RizzFFmpegCore.h')
+    (modules / 'module.modulemap').write_text(
+        'framework module RizzFFmpegCore {\n header "RizzFFmpegCore.h"\n' + declarations + ' export *\n}\n')
+    binary = framework / 'RizzFFmpegCore'
+    install_name = '@rpath/RizzFFmpegCore.framework/' + ('Versions/A/' if sdk == 'macosx' else '') + 'RizzFFmpegCore'
+    run([clang, '-target', target, '-isysroot', sysroot, '-dynamiclib',
+         '-Wl,-install_name,' + install_name,
+         '-Wl,-all_load', prefix / 'lib/libavformat.a', prefix / 'lib/libavcodec.a', prefix / 'lib/libswresample.a',
+         prefix / 'lib/libswscale.a', prefix / 'lib/libavutil.a', prefix / 'lib/libdav1d.a',
+         '-framework', 'VideoToolbox', '-framework', 'CoreMedia', '-framework', 'CoreVideo', '-framework', 'CoreFoundation', '-lm', '-o', binary])
+    info = dict(CFBundleIdentifier='com.nai.RizzFFmpegCore', CFBundleName='RizzFFmpegCore',
+                CFBundleExecutable='RizzFFmpegCore', CFBundlePackageType='FMWK',
+                CFBundleVersion='8.1.3', CFBundleShortVersionString='8.1.3',
+                CFBundleSupportedPlatforms=[platform], MinimumOSVersion='15.0' if sdk == 'macosx' else '17.0' if sdk.startswith('iphone') else '2.0')
+    with (framework / 'Info.plist').open('wb') as output:
+        plistlib.dump(info, output)
+    # Flat (iOS/visionOS) bundles must not contain Resources/: installd then treats
+    # the bundle as old-style, ignores the root Info.plist and rejects the install.
+    resources = framework / 'Resources' if sdk == 'macosx' else framework
+    resources.mkdir(exist_ok=True)
+    shutil.copy2(SOURCE / 'COPYING.LGPLv2.1', resources)
+    shutil.copy2(DAV1D / 'COPYING', resources / 'dav1d-COPYING')
+    shutil.copy2(ROOT / 'PrivacyInfo.xcprivacy', resources)
+    (resources / 'BUILD.txt').write_text('visionOS patch: omit unavailable OpenGL buffer attribute\ndav1d upstream revision: ' + DAV1D_REVISION + '\nFFmpeg upstream revision: ' + REVISION + '\n' + '\n'.join(str(x).replace(str(ROOT), '<RizzFFmpeg>') for x in options) + '\n')
+    if sdk == 'macosx':
+        version = framework / 'Versions/A'
+        version.mkdir(parents=True)
+        (framework / 'Info.plist').rename(resources / 'Info.plist')
+        for name in ['Headers', 'Modules', 'Resources', 'RizzFFmpegCore']:
+            (framework / name).rename(version / name)
+            (framework / name).symlink_to('Versions/Current/' + name)
+        (framework / 'Versions/Current').symlink_to('A')
+    return framework
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--jobs', type=int, default=6)
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error('--jobs must be positive')
+    fetch()
+    prepare_sources()
+    frameworks = {spec[0]: build(spec, args.jobs) for spec in SLICES}
+
+    def combined(name, parts, versioned=False):
+        framework = WORK / name / 'RizzFFmpegCore.framework'
+        if framework.exists():
+            shutil.rmtree(framework)
+        framework.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(frameworks[parts[0]], framework, symlinks=True)
+        binary = framework / ('Versions/A/RizzFFmpegCore' if versioned else 'RizzFFmpegCore')
+        # lipo replaces its output path: writing to the public Mac symlink would
+        # leave Versions/A arm64-only while the link-time file appeared universal.
+        run(['xcrun', 'lipo', '-create', *[frameworks[p] / 'RizzFFmpegCore' for p in parts], '-output', binary])
+        return framework
+
+    packaged = [combined('macos-universal', ['macos-arm64', 'macos-x86_64'], versioned=True),
+                frameworks['ios'], combined('ios-simulator-universal', ['ios-simulator', 'ios-simulator-x86_64']),
+                frameworks['visionos'], combined('visionos-simulator-universal', ['visionos-simulator', 'visionos-simulator-x86_64'])]
+    destination = ROOT / 'Frameworks/RizzFFmpegCore.xcframework'
+    staging = ROOT / 'Frameworks/RizzFFmpegCore.pending.xcframework'
+    destination.parent.mkdir(exist_ok=True)
+    if staging.exists():
+        shutil.rmtree(staging)
+    command = ['xcodebuild', '-create-xcframework']
+    for framework in packaged:
+        command += ['-framework', framework]
+    run([*command, '-output', staging])
+    if destination.exists():
+        shutil.rmtree(destination)
+    staging.rename(destination)
+    print(f'Ready: {destination}', flush=True)
+
+if __name__ == '__main__':
+    main()
