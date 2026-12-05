@@ -1,0 +1,42 @@
+visionOS patch: omit unavailable OpenGL buffer attribute
+dav1d upstream revision: 54706fc6bc0cdecab7e9593974a4039cc038fca7
+FFmpeg upstream revision: 1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7
+<RizzFFmpeg>/.build/upstream/patched-source/configure
+--prefix=<RizzFFmpeg>/.build/upstream/macos-arm64/installed
+--target-os=darwin
+--enable-cross-compile
+--arch=arm64
+--cc=/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang
+--sysroot=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk
+--disable-autodetect
+--disable-everything
+--disable-programs
+--disable-doc
+--disable-network
+--disable-debug
+--disable-shared
+--enable-static
+--enable-pic
+--enable-avformat
+--disable-avfilter
+--disable-avdevice
+--enable-swscale
+--enable-avcodec
+--enable-avutil
+--enable-swresample
+--enable-decoder=ac3,eac3,dca,truehd,mp2,mp3,aac,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_f32le,pcm_s16be,pcm_s24be,pcm_s32le,pcm_u8,pcm_bluray,pcm_dvd
+--enable-decoder=av1,libdav1d,vp8,vp9,mpeg1video,mpeg2video,mpeg4,msmpeg4v3,prores,h264,hevc
+--enable-encoder=flac,h264_videotoolbox,hevc_videotoolbox
+--enable-demuxer=matroska,mov,avi,mpegps,mpegts,mpegvideo
+--enable-muxer=mp4
+--enable-parser=av1,vp8,vp9,mpegvideo,mpeg4video,h264,hevc,aac,ac3,dca,mlp,mpegaudio,opus,vorbis
+--enable-bsf=extract_extradata,aac_adtstoasc,av1_frame_merge,vp9_superframe_split
+--enable-protocol=file
+--enable-libdav1d
+--enable-videotoolbox
+--enable-hwaccel=av1_videotoolbox,vp9_videotoolbox,mpeg2_videotoolbox,mpeg4_videotoolbox,h264_videotoolbox,hevc_videotoolbox
+--extra-cflags=-target arm64-apple-macos15.0 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk -I<RizzFFmpeg>/.build/upstream/macos-arm64/installed/include
+--extra-ldflags=-target arm64-apple-macos15.0 -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk -L<RizzFFmpeg>/.build/upstream/macos-arm64/installed/lib
+--pkg-config=<RizzFFmpeg>/.build/tools/lib/python3.13/site-packages/pkgconf/.bin/pkgconf
+--pkg-config-flags=--static
+--disable-x86asm
