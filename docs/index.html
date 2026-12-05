@@ -11,16 +11,21 @@
 </head>
 <body>
 <div class="stage">
-<div class="wrap" style="padding-block:0"><header style="border-bottom-color:#2a2a3a"><a class="brand" href="./" style="color:var(--stage-ink)"><img src="icon.png" alt="" width="28" height="28">Rizz Player</a><nav aria-label="Main"><a href="#formats">Playback</a><a href="#start">How it works</a><a href="#pricing">Pricing</a><a href="support/">Support</a></nav></header></div>
+<div class="wrap" style="padding-block:0"><header style="border-bottom-color:#2e1a20"><a class="brand" href="./" style="color:var(--stage-ink)"><img src="icon.png" alt="" width="28" height="28">Rizz Player</a><nav aria-label="Main"><a href="#formats">Playback</a><a href="#start">How it works</a><a href="#pricing">Pricing</a><a href="guide/">Guide</a><a href="support/">Support</a></nav></header></div>
 <section class="wrap" aria-labelledby="title">
 <img class="icon" src="icon.png" alt="Rizz Player app icon" width="96" height="96">
 <span class="pill">Compatible with Apple Vision Pro</span>
 <h1 id="title">Every video, your way.</h1>
 <p class="lede">A video player for Apple Vision Pro. Open a video file in a flat window or step inside it in VR180 or 360°, with the audio and subtitles you choose.</p>
-<a class="button" href="#start">See how it works</a>
+<div class="actions"><a class="button" href="guide/">Read the guide</a><a class="secondary" href="#pricing">See pricing <span aria-hidden="true">→</span></a></div>
 </section>
 </div>
 <main>
+<section class="trust wrap" aria-label="Highlights">
+<div><h3>No account</h3><p>Nothing to sign up for. Your progress and settings stay on your device.</p></div>
+<div><h3>No ads</h3><p>Rizz Player has no advertising and no advertising SDK.</p></div>
+<div><h3>Nothing collected</h3><p>Rizz Player opens only the files you choose and sends no data to the developer.</p></div>
+</section>
 <section class="block wrap" id="formats" aria-labelledby="formats-title">
 <div class="lead"><p class="eyebrow">Playback</p><h2 id="formats-title">Flat screen or all around you.</h2>
 <p>Rizz Player plays MP4, MOV and supported MKV files. Choose a flat window, VR180 or 360° projection, and set the stereo layout to side by side, top and bottom or mono. It detects these automatically, and you can change them at any time. Some formats need preparation before they play.</p></div>
@@ -33,10 +38,17 @@
 <section class="block wrap" id="start" aria-labelledby="start-title">
 <div class="lead"><p class="eyebrow">How it works</p><h2 id="start-title">Open a file. Press play.</h2>
 <p>Rizz Player plays video files stored on your device or on a server, anywhere the Files app can reach, including iCloud Drive.</p></div>
+<div class="flow" role="img" aria-label="A video file on your device or a server opens in Rizz Player, which plays it on Apple Vision Pro">
+<div class="node"><h3>Your video file</h3><p>On your device, in iCloud Drive or on a server in the Files app.</p></div>
+<span class="arrow" aria-hidden="true">→</span>
+<div class="node hot"><h3>Rizz Player</h3><p>Reads the file, picks sensible settings and lets you adjust them.</p></div>
+<span class="arrow" aria-hidden="true">→</span>
+<div class="node"><h3>Apple Vision Pro</h3><p>Flat window, VR180 or 360°, on visionOS 2 or later.</p></div>
+</div>
 <ol class="steps">
-<li><h3>Open Rizz Player</h3><p>Launch it on Apple Vision Pro (visionOS 2 or later).</p></li>
+<li><h3>Open Rizz Player</h3><p>Launch it on Apple Vision Pro.</p></li>
 <li><h3>Choose a video</h3><p>Pick a file from the Files app, drop one onto the window, or open one from another app.</p></li>
-<li><h3>Watch</h3><p>Play it flat or immersive. Rizz Player picks sensible settings, and you can adjust them.</p></li>
+<li><h3>Watch</h3><p>Play it flat or immersive, and adjust anything you like.</p></li>
 </ol></section>
 <section class="block wrap" id="pricing" aria-labelledby="pricing-title">
 <div class="lead"><p class="eyebrow">Pricing</p><h2 id="pricing-title">Free every day. Unlock it once.</h2></div>
@@ -46,12 +58,18 @@
 </div>
 <p class="note">Optional tips unlock nothing. Prices are shown by the App Store before you buy.</p>
 </section>
-<section class="block wrap" aria-labelledby="privacy-title">
-<div class="lead"><p class="eyebrow">Privacy</p><h2 id="privacy-title">No account. No ads. Nothing collected.</h2>
-<p>Rizz Player opens only the files you choose. Your playback progress and settings stay on your device. Read the full <a href="basic/privacy/">Privacy Policy</a>.</p></div>
-</section>
+<section class="block wrap" aria-labelledby="docs-title">
+<div class="lead"><p class="eyebrow">Guides and policies</p><h2 id="docs-title">Everything in one place.</h2></div>
+<div class="links">
+<a href="guide/"><strong>Guide</strong><span>Open videos, choose projection, subtitles and controls.</span></a>
+<a href="support/"><strong>Support</strong><span>Playback problems, purchases and how to contact us.</span></a>
+<a href="basic/privacy/"><strong>Privacy Policy</strong><span>How Rizz Player handles your information.</span></a>
+<a href="basic/terms/"><strong>Terms of Use</strong><span>Usage and purchase terms.</span></a>
+<a href="basic/licenses/"><strong>Open-source licenses</strong><span>Credits, licenses and the FFmpeg source.</span></a>
+</div></section>
 </main>
 <footer class="wrap"><nav aria-label="Footer">
+<a href="guide/">Guide</a>
 <a href="support/">Support</a>
 <a href="basic/privacy/">Privacy Policy</a>
 <a href="basic/terms/">Terms of Use</a>
